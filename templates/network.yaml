@@ -15,24 +15,13 @@ Parameters:
   Owner:
     Type: String
     Description: Value of the Owner tag (your name).
-  VpcCidr:
-    Type: String
-    Default: 10.20.0.0/16
-  ContainerPort:
-    Type: Number
-    Default: 8080
-    Description: Port the application container listens on.
-  PublicIngressCidr:
-    Type: String
-    Default: 0.0.0.0/0
-    Description: Who may reach the load balancer on port 80.
 
 Resources:
   # ---------------------------------------------------------------- VPC ----
   Vpc:
     Type: AWS::EC2::VPC
     Properties:
-      CidrBlock: !Ref VpcCidr
+      CidrBlock: 10.20.0.0/16
       EnableDnsSupport: true     # both DNS settings are required for
       EnableDnsHostnames: true   # private DNS on the interface endpoints
       Tags:
@@ -70,7 +59,7 @@ Resources:
     Properties:
       VpcId: !Ref Vpc
       AvailabilityZone: !Select [0, !GetAZs '']
-      CidrBlock: !Select [0, !Cidr [!Ref VpcCidr, 4, 8]]
+      CidrBlock: 10.20.0.0/24
       MapPublicIpOnLaunch: false
       Tags:
         - Key: Name
@@ -87,7 +76,7 @@ Resources:
     Properties:
       VpcId: !Ref Vpc
       AvailabilityZone: !Select [1, !GetAZs '']
-      CidrBlock: !Select [1, !Cidr [!Ref VpcCidr, 4, 8]]
+      CidrBlock: 10.20.1.0/24
       MapPublicIpOnLaunch: false
       Tags:
         - Key: Name
@@ -139,7 +128,7 @@ Resources:
     Properties:
       VpcId: !Ref Vpc
       AvailabilityZone: !Select [0, !GetAZs '']
-      CidrBlock: !Select [2, !Cidr [!Ref VpcCidr, 4, 8]]
+      CidrBlock: 10.20.2.0/24
       MapPublicIpOnLaunch: false
       Tags:
         - Key: Name
@@ -156,7 +145,7 @@ Resources:
     Properties:
       VpcId: !Ref Vpc
       AvailabilityZone: !Select [1, !GetAZs '']
-      CidrBlock: !Select [3, !Cidr [!Ref VpcCidr, 4, 8]]
+      CidrBlock: 10.20.3.0/24
       MapPublicIpOnLaunch: false
       Tags:
         - Key: Name
@@ -212,13 +201,16 @@ Resources:
           IpProtocol: tcp
           FromPort: 80
           ToPort: 80
-          CidrIp: !Ref PublicIngressCidr
+          CidrIp: 0.0.0.0/0
       SecurityGroupEgress:
-        - Description: To the application tasks only
+        # Named by address range, not by group: the task group already names
+        # this group in its inbound rule, and two groups cannot name each
+        # other. 10.20.2.0/23 is exactly the two private subnets.
+        - Description: To the application tasks in the private subnets
           IpProtocol: tcp
-          FromPort: !Ref ContainerPort
-          ToPort: !Ref ContainerPort
-          DestinationSecurityGroupId: !Ref TaskSecurityGroup
+          FromPort: 8080
+          ToPort: 8080
+          CidrIp: 10.20.2.0/23
       Tags:
         - Key: Name
           Value: !Sub 'onward-${Environment}-${Purpose}-alb'
@@ -235,6 +227,12 @@ Resources:
       GroupName: !Sub 'onward-${Environment}-${Purpose}-task'
       GroupDescription: Application tasks. In from the load balancer only, out over HTTPS to AWS services only.
       VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - Description: Application port from the load balancer only
+          IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          SourceSecurityGroupId: !Ref LoadBalancerSecurityGroup
       SecurityGroupEgress:
         # Gateway endpoints have no security group of their own, so this
         # rule cannot name them. It is safe because the private route table
@@ -254,18 +252,6 @@ Resources:
           Value: !Ref Owner
         - Key: Environment
           Value: !Ref Environment
-
-  # Separate resource (not inline) to avoid a circular reference between the
-  # load balancer group and the task group.
-  TaskIngressFromLoadBalancer:
-    Type: AWS::EC2::SecurityGroupIngress
-    Properties:
-      GroupId: !Ref TaskSecurityGroup
-      Description: Application port from the load balancer only
-      IpProtocol: tcp
-      FromPort: !Ref ContainerPort
-      ToPort: !Ref ContainerPort
-      SourceSecurityGroupId: !Ref LoadBalancerSecurityGroup
 
   EndpointSecurityGroup:
     Type: AWS::EC2::SecurityGroup
@@ -418,6 +404,7 @@ Outputs:
     Export:
       Name: !Sub '${AWS::StackName}-TaskSecurityGroupId'
   ContainerPort:
-    Value: !Ref ContainerPort
+    Description: Port the application container listens on. Must match deploy/taskdef.json in the application repository.
+    Value: '8080'
     Export:
       Name: !Sub '${AWS::StackName}-ContainerPort'
