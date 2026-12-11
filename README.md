@@ -8,40 +8,7 @@ The application itself lives in a separate repository, `onward-orders-app`.
 
 ## How the pieces fit together
 
-```mermaid
-flowchart LR
-  subgraph GitHub
-    APP[onward-orders-app] --> GHA[GitHub Actions]
-    INFRA[onward-orders-infra]
-  end
-
-  subgraph AWS
-    INFRA -. GitSync .-> CFN[CloudFormation stacks]
-    GHA -- "OIDC, no stored keys" --> ECR[(ECR image)]
-    GHA -- "taskdef + appspec" --> S3[(S3 release bundle)]
-    ECR -- "image pushed" --> EB[EventBridge rule]
-    EB --> CP[CodePipeline]
-    S3 --> CP
-    CP --> CD[CodeDeploy blue/green]
-
-    subgraph VPC
-      subgraph Public subnets, 2 zones
-        ALB[Application Load Balancer]
-      end
-      subgraph Private subnets, 2 zones, no internet route
-        TASKS[Fargate tasks]
-        VPCE[VPC endpoints: ECR, logs, S3]
-      end
-    end
-
-    CD --> TASKS
-    ALB --> TASKS
-    TASKS --> VPCE
-    TASKS -- "gateway endpoint" --> DDB[(DynamoDB orders table)]
-  end
-
-  USERS((Customers)) --> ALB
-```
+![Architecture: private Fargate tasks behind a public load balancer, VPC endpoints, and the release pipeline](docs/infra.drawio.png)
 
 A change to the application travels like this:
 
@@ -51,7 +18,7 @@ A change to the application travels like this:
 4. CodePipeline hands the image and the bundle to CodeDeploy.
 5. CodeDeploy starts the new version beside the old one, sends 10% of traffic to it for five minutes, then the rest. The old version stays up for ten more minutes so a rollback is instant.
 
-![Architecture: private Fargate tasks behind a public load balancer, VPC endpoints, and the release pipeline](docs/architecture.png)
+A longer walkthrough of the same design, with the traffic shift during a release, is in [docs/architecture.png](docs/architecture.png).
 
 ## What is in this repository
 
@@ -63,7 +30,8 @@ A change to the application travels like this:
 | `deployments/dev/*.yaml` | One GitSync deployment file per stack: which template, which parameters, which tags |
 | `bootstrap/` | The two templates that switch GitSync on. Deployed once from a terminal |
 | `docs/discover-report2.docx` | Discovery report (Word): the problem, options considered, the business value and the key design decisions |
-| `docs/architecture.png` | Architecture diagram |
+| `docs/infra.drawio.png` | Architecture diagram. Open it in draw.io to edit: the diagram is embedded in the PNG |
+| `docs/architecture.png` | Release pipeline walkthrough: VPC, change flow, traffic during a release |
 | `docs/cost.md` | What the design costs, including private connectivity |
 
 Stacks and what depends on what:
